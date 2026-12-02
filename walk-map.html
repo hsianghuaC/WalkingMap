@@ -1,0 +1,1298 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#F7F4EE">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>散步路線地圖</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+/* VOICE: calm, warm, practical — a tool you use while standing on a street corner
+   IDEA: a paper walking map you annotate; the map stays the hero, controls live in a bottom sheet
+   PICTURE: the live map with your area, numbered shops and the planned line
+   COLOUR and TYPE: warm paper white, ink, one deep teal for actions; system CJK sans
+   LAYOUT: full-screen map, compact top bar, three-height bottom sheet with four steps */
+:root{--bg:#F7F4EE;--card:#FFFFFF;--ink:#1F1D1A;--mut:#6B665E;--line:#E4DED3;--soft:#EFEAE0;--acc:#1F5C66;--accSoft:#E3EEEE;--warn:#A8402A;
+  --safeB:env(safe-area-inset-bottom,0px);--safeT:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);
+  font:16px/1.5 -apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+#map{position:fixed;inset:0;background:#E9E5DC}
+.leaflet-control-attribution{font-size:10px!important;background:rgba(255,255,255,.75)!important}
+.leaflet-bottom{bottom:var(--sheetH,96px)!important;transition:bottom .25s}
+
+/* top bar */
+.top{position:fixed;z-index:500;left:0;right:0;top:0;display:flex;gap:8px;align-items:center;padding:calc(var(--safeT) + 10px) 12px 0;pointer-events:none}
+.top>*{pointer-events:auto}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border-radius:22px;border:1px solid var(--line);background:rgba(255,255,255,.96);
+  box-shadow:0 2px 10px rgba(30,25,15,.10);cursor:pointer;font-weight:600;font-size:15px;max-width:62vw}
+.chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip small{font-weight:400;color:var(--mut)}
+.spacer{flex:1}
+.chip:focus-visible,.btn:focus-visible,.tab:focus-visible,.seg button:focus-visible,.row:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+
+/* tool banner */
+.tool{position:fixed;z-index:520;left:12px;right:12px;top:calc(var(--safeT) + 64px);display:none;gap:8px;align-items:center;flex-wrap:wrap;
+  padding:10px 10px 10px 14px;border-radius:14px;background:var(--ink);color:#fff;box-shadow:0 6px 20px rgba(0,0,0,.22)}
+.tool.on{display:flex}
+.tool p{margin:0;flex:1 1 180px;font-size:15px;line-height:1.4}
+.tool .btn{min-height:40px;padding:0 14px}
+.tool .btn.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.4)}
+
+/* bottom sheet */
+.sheet{position:fixed;z-index:600;left:0;right:0;bottom:0;background:var(--bg);border-radius:18px 18px 0 0;box-shadow:0 -6px 24px rgba(30,25,15,.16);
+  display:flex;flex-direction:column;height:var(--h,46vh);transition:height .25s ease;padding-bottom:var(--safeB);max-width:720px;margin:auto}
+@media (prefers-reduced-motion:reduce){.sheet,.leaflet-bottom{transition:none}}
+.handle{border:0;background:none;padding:8px 0 2px;cursor:pointer;display:flex;justify-content:center}
+.handle i{display:block;width:40px;height:5px;border-radius:3px;background:#CFC8BB}
+.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px 12px 8px}
+.tab{border:0;background:none;min-height:48px;border-radius:12px;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;color:var(--mut);font-size:15px}
+.tab b{font-weight:600}
+.tab small{font-size:12px;line-height:1.2}
+.tab[aria-selected=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.tab[aria-selected=true] small{color:var(--acc)}
+.body{flex:1;overflow:auto;padding:4px 16px 20px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.sheet.min .body{visibility:hidden}
+
+h2{font-size:18px;margin:6px 0 4px}
+.lead{margin:0 0 12px;color:var(--mut);font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:0 0 12px}
+.stat{display:flex;gap:18px;flex-wrap:wrap}
+.stat div{display:flex;flex-direction:column}
+.stat b{font-size:22px;font-variant-numeric:tabular-nums;line-height:1.2}
+.stat span{font-size:13px;color:var(--mut)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--acc);background:var(--acc);color:#fff;font-weight:600;cursor:pointer;font-size:15px}
+.btn.ghost{background:var(--card);color:var(--acc);border-color:var(--line)}
+.btn.warn{background:var(--card);color:var(--warn);border-color:var(--line)}
+.btn.wide{width:100%}
+.btn[disabled]{opacity:.45;cursor:not-allowed}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 12px}
+.btns .btn{flex:1 1 auto}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);background:var(--soft);border-radius:12px;padding:3px;gap:3px;margin:6px 0 4px}
+.seg button{border:0;background:none;min-height:40px;border-radius:9px;cursor:pointer;font-size:15px;color:var(--mut)}
+.seg button[aria-pressed=true]{background:var(--card);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.hint{font-size:13px;color:var(--mut);margin:4px 0 12px}
+label.f{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
+input[type=text],input[type=time],input[type=search],select,textarea{width:100%;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:8px 12px;font-size:16px}
+textarea{min-height:64px;resize:vertical}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;cursor:pointer}
+.switch input{width:22px;height:22px;accent-color:var(--acc)}
+.list{display:flex;flex-direction:column;gap:6px;margin:6px 0 12px}
+.row{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 12px;border-radius:12px;background:var(--card);border:1px solid var(--line);cursor:pointer;text-align:left;width:100%}
+.row .n{flex:none;width:28px;height:28px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
+.row .n.s{background:var(--acc)}
+.row .t{flex:1;display:flex;flex-direction:column}
+.row .t b{font-weight:600}
+.row .t span{font-size:13px;color:var(--mut)}
+.row .r{font-size:14px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
+.row.empty{cursor:default;color:var(--mut);justify-content:center}
+.sw{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin:6px 0 12px}
+.pal{border:2px solid transparent;background:var(--card);border-radius:12px;padding:8px;cursor:pointer;text-align:left;box-shadow:0 0 0 1px var(--line)}
+.pal[aria-pressed=true]{border-color:var(--acc)}
+.pal .bar{display:flex;height:26px;border-radius:7px;overflow:hidden;margin-bottom:6px}
+.pal .bar i{flex:1}
+.pal b{font-size:14px;font-weight:600;display:block}
+.pal small{font-size:12px;color:var(--mut)}
+.prev{width:100%;border-radius:12px;border:1px solid var(--line);background:var(--soft);display:block;min-height:120px}
+.warnbox{background:#FBEDE8;color:var(--warn);border-radius:12px;padding:10px 12px;font-size:14px;margin:0 0 12px}
+.links a{color:var(--acc);font-weight:600}
+.toast{position:fixed;z-index:900;left:50%;transform:translateX(-50%);top:calc(var(--safeT) + 70px);background:var(--ink);color:#fff;padding:10px 16px;border-radius:12px;font-size:15px;max-width:88vw;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.on{opacity:1}
+.busy{display:flex;align-items:center;gap:10px;color:var(--mut);font-size:14px;margin:8px 0}
+.busy i{width:16px;height:16px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:spin 1s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* modal */
+.modal{position:fixed;z-index:800;inset:0;background:rgba(20,18,14,.4);display:none;align-items:flex-end;justify-content:center}
+.modal.on{display:flex}
+.modal .box{background:var(--bg);width:100%;max-width:560px;border-radius:18px 18px 0 0;padding:16px 16px calc(var(--safeB) + 16px);max-height:88vh;overflow:auto}
+@media(min-width:700px){.modal{align-items:center}.modal .box{border-radius:18px}}
+
+/* map markers */
+.pin{width:30px;height:30px;border-radius:50%;background:#1F1D1A;color:#fff;border:2px solid #fff;display:grid;place-items:center;font:700 14px/1 -apple-system,system-ui,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.3)}
+.pin.dim{background:#8C867C}
+.flag{padding:4px 8px;border-radius:8px;background:#1F5C66;color:#fff;border:2px solid #fff;font:700 13px/1.1 -apple-system,system-ui,sans-serif;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,.3);transform:translate(-50%,-50%);display:inline-block}
+.vtx{width:22px;height:22px;border-radius:50%;background:#fff;border:3px solid #1F5C66;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.arw{width:16px;height:16px}
+</style>
+</head>
+<body>
+<div id="map" role="application" aria-label="地圖"></div>
+
+<div class="top">
+  <button class="chip" id="planBtn" aria-haspopup="dialog"><span id="planName">方案</span><small>切換</small></button>
+  <div class="spacer"></div>
+  <button class="chip" id="fitBtn">回到範圍</button>
+</div>
+
+<div class="tool" id="tool" role="status" aria-live="polite">
+  <p id="toolText"></p>
+  <button class="btn ghost" id="toolUndo">復原</button>
+  <button class="btn" id="toolDone" style="background:#fff;color:#1F1D1A;border-color:#fff">完成</button>
+</div>
+
+<section class="sheet" id="sheet" aria-label="規劃面板">
+  <button class="handle" id="handle" aria-label="展開或收合面板"><i></i></button>
+  <nav class="tabs" role="tablist">
+    <button class="tab" role="tab" data-tab="area"><b>範圍</b><small id="tsArea"></small></button>
+    <button class="tab" role="tab" data-tab="shops"><b>店家</b><small id="tsShops"></small></button>
+    <button class="tab" role="tab" data-tab="route"><b>路線</b><small id="tsRoute"></small></button>
+    <button class="tab" role="tab" data-tab="export"><b>匯出</b><small></small></button>
+  </nav>
+  <div class="body" id="body"></div>
+</section>
+
+<div class="modal" id="modal" role="dialog" aria-modal="true"><div class="box" id="modalBox"></div></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="importFile" accept="application/json,.json" hidden>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+/* ==== core: graph + route planning (no DOM) ==== */
+const Core = (() => {
+  const R = 6371008.8, rad = Math.PI / 180;
+  function hav(a, b) {
+    const dLat = (b[0] - a[0]) * rad, dLng = (b[1] - a[1]) * rad;
+    const s = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+  }
+  function inPoly(p, poly) {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [yi, xi] = poly[i], [yj, xj] = poly[j];
+      if ((yi > p[0]) !== (yj > p[0]) && p[1] < (xj - xi) * (p[0] - yi) / (yj - yi) + xi) c = !c;
+    }
+    return c;
+  }
+  function polyArea(poly) {
+    if (poly.length < 3) return 0;
+    const lat0 = poly.reduce((s, p) => s + p[0], 0) / poly.length;
+    const kx = Math.cos(lat0 * rad) * 111320, ky = 110540;
+    let a = 0;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) a += (poly[j][1] * kx) * (poly[i][0] * ky) - (poly[i][1] * kx) * (poly[j][0] * ky);
+    return Math.abs(a / 2);
+  }
+  const DROP = new Set(['motorway', 'motorway_link', 'construction', 'proposed', 'platform', 'bus_stop', 'corridor', 'elevator', 'escalator', 'raceway', 'bridleway', 'cycleway', 'bus_guideway', 'abandoned', 'razed']);
+  const SMALL = new Set(['footway', 'path', 'steps', 'track']);
+  function wayAllowed(t, opt) {
+    const h = t.highway;
+    if (!h || DROP.has(h)) return false;
+    if (t.area === 'yes') return false;
+    if (t.access === 'private' || t.access === 'no' || t.foot === 'no') return false;
+    if (t.footway === 'sidewalk' || t.footway === 'crossing' || t.footway === 'traffic_island') return false;
+    if (h === 'service') {
+      if (['parking_aisle', 'driveway', 'drive-through', 'emergency_access'].includes(t.service)) return false;
+      return !!opt.alleys;
+    }
+    if (SMALL.has(h)) return !!opt.alleys;
+    return true;
+  }
+  function roadClass(h) {
+    if (/^(primary|secondary|trunk)/.test(h)) return 3;
+    if (/^tertiary/.test(h)) return 2;
+    if (/^(unclassified|residential|living_street|pedestrian|road)$/.test(h)) return 1;
+    return 0;
+  }
+
+  // streets: {nodes: Map(id -> [lat,lng]), ways: [{tags, nodes:[ids]}]}
+  function buildGraph(streets, poly, opt) {
+    const idx = new Map(), N = [], E = [], seen = new Set();
+    const nid = id => { let i = idx.get(id); if (i === undefined) { i = N.length; idx.set(id, i); N.push(streets.nodes.get(id)); } return i; };
+    streets.ways.forEach((w, wi) => {
+      if (!wayAllowed(w.tags, opt)) return;
+      for (let i = 0; i + 1 < w.nodes.length; i++) {
+        const pa = streets.nodes.get(w.nodes[i]), pb = streets.nodes.get(w.nodes[i + 1]);
+        if (!pa || !pb) continue;
+        if (!inPoly([(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2], poly)) continue;
+        const a = nid(w.nodes[i]), b = nid(w.nodes[i + 1]);
+        if (a === b) continue;
+        const k = a < b ? a + ',' + b : b + ',' + a;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        E.push({ a, b, len: hav(N[a], N[b]), w: wi, alive: true });
+      }
+    });
+    return { N, E, adj: null };
+  }
+  function buildAdj(G) {
+    G.adj = G.N.map(() => []);
+    G.E.forEach((e, i) => { if (e.alive) { G.adj[e.a].push(i); G.adj[e.b].push(i); } });
+  }
+  // snap a point onto the nearest street, inserting a node when needed. returns {node, off} or null
+  function snap(G, p, maxOff = 120) {
+    const lat0 = p[0], kx = Math.cos(lat0 * rad) * 111320, ky = 110540;
+    const xy = q => [(q[1] - p[1]) * kx, (q[0] - p[0]) * ky];
+    let best = null;
+    G.E.forEach((e, i) => {
+      if (!e.alive) return;
+      const A = xy(G.N[e.a]), B = xy(G.N[e.b]);
+      const dx = B[0] - A[0], dy = B[1] - A[1], L2 = dx * dx + dy * dy;
+      let t = L2 ? -(A[0] * dx + A[1] * dy) / L2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      const X = A[0] + t * dx, Y = A[1] + t * dy, d = Math.hypot(X, Y);
+      if (!best || d < best.d) best = { d, i, t };
+    });
+    if (!best || best.d > maxOff) return null;
+    const e = G.E[best.i];
+    const L = e.len;
+    if (best.t * L < 4) return { node: e.a, off: best.d };
+    if ((1 - best.t) * L < 4) return { node: e.b, off: best.d };
+    const A = G.N[e.a], B = G.N[e.b];
+    const n = G.N.length;
+    G.N.push([A[0] + (B[0] - A[0]) * best.t, A[1] + (B[1] - A[1]) * best.t]);
+    e.alive = false;
+    G.E.push({ a: e.a, b: n, len: L * best.t, w: e.w, alive: true });
+    G.E.push({ a: n, b: e.b, len: L * (1 - best.t), w: e.w, alive: true });
+    return { node: n, off: best.d };
+  }
+  function component(G, s) {
+    const seen = new Uint8Array(G.N.length), st = [s];
+    seen[s] = 1;
+    while (st.length) { const v = st.pop(); for (const ei of G.adj[v]) { const e = G.E[ei]; const u = e.a === v ? e.b : e.a; if (!seen[u]) { seen[u] = 1; st.push(u); } } }
+    return seen;
+  }
+  function dijkstra(G, src) {
+    const n = G.N.length, dist = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1);
+    const h = [[0, src]];
+    dist[src] = 0;
+    const push = x => { h.push(x); let i = h.length - 1; while (i) { const p = (i - 1) >> 1; if (h[p][0] <= h[i][0]) break; [h[p], h[i]] = [h[i], h[p]]; i = p; } };
+    const pop = () => { const top = h[0], last = h.pop(); if (h.length) { h[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < h.length && h[l][0] < h[m][0]) m = l; if (r < h.length && h[r][0] < h[m][0]) m = r; if (m === i) break; [h[m], h[i]] = [h[i], h[m]]; i = m; } } return top; };
+    while (h.length) {
+      const [d, v] = pop();
+      if (d > dist[v]) continue;
+      for (const ei of G.adj[v]) {
+        const e = G.E[ei], u = e.a === v ? e.b : e.a, nd = d + e.len;
+        if (nd < dist[u]) { dist[u] = nd; prev[u] = ei; push([nd, u]); }
+      }
+    }
+    return { dist, prev, src };
+  }
+  function edgesTo(G, dk, t) { // edge ids from dk.src to t (in order)
+    const out = [];
+    let v = t;
+    while (v !== dk.src) { const ei = dk.prev[v]; if (ei < 0) return null; out.push(ei); const e = G.E[ei]; v = e.a === v ? e.b : e.a; }
+    return out.reverse();
+  }
+  function nodesTo(G, dk, t) {
+    const out = [t];
+    let v = t;
+    while (v !== dk.src) { const ei = dk.prev[v]; if (ei < 0) return null; const e = G.E[ei]; v = e.a === v ? e.b : e.a; out.push(v); }
+    return out.reverse();
+  }
+
+  // ---- order stops (fixed start, optional fixed end) ----
+  function orderStops(D, m, endFixed) {
+    // D(i,j): 0 = start, 1..m = stops, m+1 = end (if endFixed)
+    const cost = ord => { let c = 0, p = 0; for (const s of ord) { c += D(p, s); p = s; } if (endFixed) c += D(p, m + 1); return c; };
+    const ids = Array.from({ length: m }, (_, i) => i + 1);
+    if (m <= 7) {
+      let best = null, bc = Infinity;
+      const perm = (arr, l) => {
+        if (l === arr.length) { const c = cost(arr); if (c < bc) { bc = c; best = arr.slice(); } return; }
+        for (let i = l; i < arr.length; i++) { [arr[l], arr[i]] = [arr[i], arr[l]]; perm(arr, l + 1); [arr[l], arr[i]] = [arr[i], arr[l]]; }
+      };
+      perm(ids, 0);
+      return best || [];
+    }
+    const left = new Set(ids), ord = [];
+    let p = 0;
+    while (left.size) { let b = null, bd = Infinity; for (const s of left) if (D(p, s) < bd) { bd = D(p, s); b = s; } ord.push(b); left.delete(b); p = b; }
+    let improved = true, guard = 0;
+    while (improved && guard++ < 200) {
+      improved = false;
+      for (let i = 0; i < ord.length - 1; i++) for (let j = i + 1; j < ord.length; j++) {
+        const nw = ord.slice(0, i).concat(ord.slice(i, j + 1).reverse(), ord.slice(j + 1));
+        if (cost(nw) + 1e-6 < cost(ord)) { ord.splice(0, ord.length, ...nw); improved = true; }
+      }
+    }
+    return ord;
+  }
+
+  // ---- plan ----
+  // pts: {start:[lat,lng], end:[lat,lng]|null, endMode:'free'|'same'|'custom', stops:[[lat,lng]...]}
+  function plan(streets, poly, pts, opt) {
+    const G = buildGraph(streets, poly, opt);
+    if (!G.E.length) return { error: '範圍內找不到可以走的街道' };
+    // keep only the largest connected street network, so points never snap onto an isolated footpath
+    buildAdj(G);
+    const label = new Int32Array(G.N.length).fill(-1), sizes = [];
+    for (let v = 0; v < G.N.length; v++) {
+      if (label[v] >= 0 || !G.adj[v].length) continue;
+      const id = sizes.length, st = [v]; let len = 0;
+      label[v] = id;
+      while (st.length) { const x = st.pop(); for (const ei of G.adj[x]) { const e = G.E[ei]; if (e.a === x) len += e.len; const u = e.a === x ? e.b : e.a; if (label[u] < 0) { label[u] = id; st.push(u); } } }
+      sizes.push(len);
+    }
+    const main = sizes.indexOf(Math.max(...sizes));
+    G.E.forEach(e => { if (label[e.a] !== main) e.alive = false; });
+    const sS = snap(G, pts.start);
+    if (!sS) return { error: '起點離街道太遠，請把起點移到範圍內的路上' };
+    const snaps = pts.stops.map(p => snap(G, p));
+    let sT = null;
+    if (pts.endMode === 'custom' && pts.end) { sT = snap(G, pts.end); if (!sT) return { error: '終點離街道太遠，請把終點移到範圍內的路上' }; }
+    buildAdj(G);
+    const comp = component(G, sS.node);
+    const unreachable = [];
+    const stopNodes = [];
+    snaps.forEach((s, i) => { if (!s || !comp[s.node]) unreachable.push(i); else stopNodes.push({ i, node: s.node }); });
+    if (sT && !comp[sT.node]) return { error: '終點和起點的街道沒有相連，請換個位置' };
+    const S = sS.node;
+    const T = pts.endMode === 'same' ? S : (sT ? sT.node : -1);
+    let path;
+    if (opt.mode === 'sweep') {
+      path = sweep(G, comp, S, T);
+      if (T < 0) { // free end: the loop back to start is sometimes shorter with a heuristic matching
+        const alt = sweep(G, comp, S, S);
+        if (alt && (!path || plen(G, alt) < plen(G, path))) path = alt;
+      }
+    }
+    else path = connect(G, S, T, stopNodes.map(s => s.node));
+    if (!path) return { error: '路線規劃失敗，請調整範圍或點位' };
+    // stats
+    let dist = 0;
+    const cum = [0];
+    for (let i = 1; i < path.length; i++) { dist += hav(G.N[path[i - 1]], G.N[path[i]]); cum.push(dist); }
+    let unique = 0, total = 0;
+    G.E.forEach(e => { if (e.alive && comp[e.a]) total += e.len; });
+    const usedSet = new Set();
+    for (let i = 1; i < path.length; i++) { const a = path[i - 1], b = path[i]; const k = a < b ? a + ',' + b : b + ',' + a; if (!usedSet.has(k)) { usedSet.add(k); unique += hav(G.N[a], G.N[b]); } }
+    // first arrival per stop
+    const first = new Map();
+    path.forEach((v, k) => { if (!first.has(v)) first.set(v, k); });
+    const stops = stopNodes.map(s => ({ i: s.i, at: cum[first.get(s.node)] ?? 0, k: first.get(s.node) ?? 0 })).sort((a, b) => a.k - b.k);
+    return { coords: path.map(v => G.N[v]), dist, unique, streetTotal: total, stops, unreachable, G, comp };
+  }
+
+  function plen(G, p) { let s = 0; for (let i = 1; i < p.length; i++) s += hav(G.N[p[i - 1]], G.N[p[i]]); return s; }
+  function connect(G, S, T, stops) {
+    const pts = [S, ...stops];
+    const endFixed = T >= 0;
+    if (endFixed) pts.push(T);
+    const dk = pts.map(p => dijkstra(G, p));
+    const D = (i, j) => dk[i].dist[pts[j]];
+    const ord = orderStops(D, stops.length, endFixed);
+    const seq = [0, ...ord];
+    if (endFixed) seq.push(stops.length + 1);
+    let path = [S];
+    for (let k = 1; k < seq.length; k++) {
+      const seg = nodesTo(G, dk[seq[k - 1]], pts[seq[k]]);
+      if (!seg) return null;
+      path = path.concat(seg.slice(1));
+    }
+    return path;
+  }
+
+  function sweep(G, comp, S, T) {
+    const req = [];
+    G.E.forEach((e, i) => { if (e.alive && comp[e.a]) req.push(i); });
+    const deg = new Int32Array(G.N.length);
+    req.forEach(i => { deg[G.E[i].a]++; deg[G.E[i].b]++; });
+    const odd = new Set();
+    deg.forEach((d, v) => { if (d % 2) odd.add(v); });
+    const tog = v => { if (odd.has(v)) odd.delete(v); else odd.add(v); };
+    const free = T < 0;
+    if (!free && S !== T) { tog(S); tog(T); }
+    if (free) tog(S);
+    const O = [...odd];
+    const k = O.length;
+    const virt = free ? k : -1;
+    const K = free ? k + 1 : k;
+    const dks = O.map(v => dijkstra(G, v));
+    const M = new Float64Array(K * K);
+    for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) M[i * K + j] = dks[i].dist[O[j]];
+    if (free) for (let i = 0; i < K; i++) { M[i * K + virt] = 0; M[virt * K + i] = 0; }
+    // greedy matching
+    const cand = [];
+    for (let i = 0; i < K; i++) for (let j = i + 1; j < K; j++) if (isFinite(M[i * K + j])) cand.push([M[i * K + j], i, j]);
+    cand.sort((a, b) => a[0] - b[0]);
+    const used = new Uint8Array(K), pairs = [];
+    for (const [, i, j] of cand) if (!used[i] && !used[j]) { used[i] = used[j] = 1; pairs.push([i, j]); }
+    if (pairs.length * 2 !== K) return null;
+    const d = (a, b) => M[a * K + b];
+    for (let pass = 0; pass < 40; pass++) {
+      let imp = false;
+      for (let p = 0; p < pairs.length; p++) for (let q = p + 1; q < pairs.length; q++) {
+        const [a, b] = pairs[p], [c, e] = pairs[q];
+        const cur = d(a, b) + d(c, e), x1 = d(a, c) + d(b, e), x2 = d(a, e) + d(b, c);
+        if (x1 + 1e-6 < cur && x1 <= x2) { pairs[p] = [a, c]; pairs[q] = [b, e]; imp = true; }
+        else if (x2 + 1e-6 < cur) { pairs[p] = [a, e]; pairs[q] = [b, c]; imp = true; }
+      }
+      if (!imp) break;
+    }
+    const list = req.slice();
+    let end = T;
+    for (const [a, b] of pairs) {
+      if (free && (a === virt || b === virt)) { end = O[a === virt ? b : a]; continue; }
+      const ids = edgesTo(G, dks[a], O[b]);
+      if (!ids) return null;
+      list.push(...ids);
+    }
+    // Hierholzer
+    const adj = G.N.map(() => []);
+    list.forEach((ei, li) => { const e = G.E[ei]; adj[e.a].push(li); adj[e.b].push(li); });
+    const usedE = new Uint8Array(list.length), ptr = new Int32Array(G.N.length), st = [S], out = [];
+    while (st.length) {
+      const v = st[st.length - 1];
+      while (ptr[v] < adj[v].length && usedE[adj[v][ptr[v]]]) ptr[v]++;
+      if (ptr[v] === adj[v].length) { out.push(v); st.pop(); }
+      else { const li = adj[v][ptr[v]]; usedE[li] = 1; const e = G.E[list[li]]; st.push(e.a === v ? e.b : e.a); }
+    }
+    out.reverse();
+    if (out.length !== list.length + 1) return null;
+    return out;
+  }
+  return { hav, inPoly, polyArea, wayAllowed, roadClass, buildGraph, plan };
+})();
+if (typeof module !== 'undefined') module.exports = Core;
+
+</script>
+<script>
+{
+/* ================= data ================= */
+const KEY = 'walkmap.v1';
+const PALETTES = [
+  {id:'harbor', name:'港町藍黃', note:'明亮、像手繪街區海報', bg:'#FFFDF5', area:'#FFF7D6', street:'#F6DC4C', edge:'#F6DC4C', ink:'#1D4FA0', route:'#1D4FA0', pin:'#1D4FA0', pinInk:'#FFFFFF', label:'#1D4FA0', sub:'#4A6FB0', style:'illo'},
+  {id:'town', name:'小鎮米橘', note:'溫暖、適合老街和小店', bg:'#F4EFE6', area:'#ECE4D5', street:'#DDD1BC', edge:'#C9BBA2', ink:'#2C5A62', route:'#DD7432', pin:'#2C5A62', pinInk:'#FFFFFF', label:'#7A6D5A', sub:'#7A6D5A', style:'illo'},
+  {id:'shu', name:'墨色朱印', note:'沉穩、日式寺町感', bg:'#F3EFE5', area:'#E9E2D2', street:'#FFFFFF', edge:'#CFC4AE', ink:'#2A2825', route:'#C23B2A', pin:'#C23B2A', pinInk:'#FFFFFF', label:'#6E675C', sub:'#6E675C', style:'illo'},
+  {id:'bakery', name:'粉彩麵包', note:'柔和、甜點與咖啡店', bg:'#FFF5EE', area:'#FCE7DA', street:'#F3D3BE', edge:'#E8BFA6', ink:'#6A3D2C', route:'#D9577A', pin:'#6A3D2C', pinInk:'#FFFFFF', label:'#9A6A57', sub:'#9A6A57', style:'illo'},
+  {id:'blueprint', name:'理工藍圖', note:'簡潔、格線與等寬比例', bg:'#FFFFFF', area:'#F3F6FA', street:'#CCD5DF', edge:'#CCD5DF', ink:'#18212C', route:'#0B57D0', pin:'#0B57D0', pinInk:'#FFFFFF', label:'#5B6776', sub:'#5B6776', style:'tech'},
+  {id:'night', name:'夜色街燈', note:'深色底、適合夜間行程', bg:'#1B2430', area:'#222D3B', street:'#3A4859', edge:'#3A4859', ink:'#F1EDE4', route:'#F2B33D', pin:'#F2B33D', pinInk:'#1B2430', label:'#A9B4C2', sub:'#A9B4C2', style:'illo'}
+];
+const uid = () => Math.random().toString(36).slice(2, 9);
+function samplePlan() {
+  return {
+    id: 'sample', name: '福岡 藥院到大名',
+    poly: [[33.5903,130.3915],[33.5903,130.3965],[33.5870,130.3990],[33.5803,130.3990],[33.5800,130.3915],[33.5840,130.3900]],
+    shops: [
+      {id:uid(), name:'mille', lat:33.5819234, lng:130.3926846, hours:'', note:'日本作家飾品、布小物'},
+      {id:uid(), name:'Tigre Brocante', lat:33.5835115, lng:130.39169, hours:'', note:'原創飾品、現代博多人形'},
+      {id:uid(), name:'KATSUKI', lat:33.584953, lng:130.3952837, hours:'11:00–19:00', note:'原創珠寶'},
+      {id:uid(), name:'和食堂 ENYA', lat:33.5859878, lng:130.3971689, hours:'17:00 起', note:'晚餐 壽喜燒'},
+      {id:uid(), name:'大名花園城 聖誕市集', lat:33.5895371, lng:130.3950768, hours:'12:00–22:00', note:'限定馬克杯'}
+    ],
+    start: {name:'藥院大通站', lat:33.5805393, lng:130.3967594},
+    end: null, endMode: 'free',
+    set: {mode:'route', speed:4, stay:15, depart:'13:00', alleys:false},
+    ex: {style:'illo', palette:'town', title:'藥院 → 大名 散步地圖', subtitle:'12/5（六）', names:true, legend:true}
+  };
+}
+function blankPlan(center) {
+  return {id: uid(), name: '新的散步區', poly: [], shops: [], start: null, end: null, endMode: 'free',
+    set: {mode:'route', speed:4, stay:15, depart:'13:00', alleys:false},
+    ex: {style:'illo', palette:'harbor', title:'散步地圖', subtitle:'', names:true, legend:true}, center};
+}
+let db;
+try { db = JSON.parse(localStorage.getItem(KEY)); } catch (e) { db = null; }
+if (!db || !db.plans || !db.plans.length) db = {plans: [samplePlan()], current: 'sample'};
+let plan = db.plans.find(p => p.id === db.current) || db.plans[0];
+const save = () => { try { db.current = plan.id; localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {} };
+
+let streets = null, streetsKey = '', route = null, tab = 'area', tool = null, busy = '', exportUrl = null, exportFile = null, exportStale = true;
+const polyKey = () => plan.poly.map(p => p[0].toFixed(5) + ',' + p[1].toFixed(5)).join(';');
+const routeKey = () => JSON.stringify([plan.poly, plan.shops.map(s => [s.lat, s.lng]), plan.start, plan.end, plan.endMode, plan.set.mode, plan.set.alleys]);
+let routeFor = '';
+
+/* ================= helpers ================= */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let toastT;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
+const km = m => m >= 1000 ? (m / 1000).toFixed(1) + ' 公里' : Math.round(m) + ' 公尺';
+const mins = m => { const t = Math.round(m); return t >= 60 ? Math.floor(t / 60) + ' 小時 ' + (t % 60) + ' 分' : t + ' 分'; };
+const walkMin = d => d / (plan.set.speed * 1000 / 60);
+function clock(base, addMin) { const [h, m] = (base || '13:00').split(':').map(Number); const t = h * 60 + m + Math.round(addMin); return String(Math.floor(t / 60) % 24).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); }
+function parseLatLng(txt) {
+  const s = (txt || '').trim();
+  let m = s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) || s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || s.match(/[?&](?:q|query|ll|destination)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/) || s.match(/^(-?\d{1,2}\.\d+)\s*[, ]\s*(-?\d{1,3}\.\d+)$/);
+  if (m) return [parseFloat(m[1]), parseFloat(m[2])];
+  return null;
+}
+function placeName(txt) { const m = (txt || '').match(/\/place\/([^/@]+)/); return m ? decodeURIComponent(m[1].replace(/\+/g, ' ')) : ''; }
+
+/* ================= map ================= */
+const map = L.map('map', {zoomControl: false, attributionControl: true, tap: true}).setView(plan.poly[0] || plan.center || [25.04, 121.53], 16);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {subdomains: 'abcd', maxZoom: 20, attribution: '© OpenStreetMap 貢獻者 © CARTO'}).addTo(map);
+map.attributionControl.setPrefix(false);
+map.createPane('arrows'); map.getPane('arrows').style.zIndex = 450;
+const lyStreets = L.layerGroup().addTo(map), lyArea = L.layerGroup().addTo(map), lyRoute = L.layerGroup().addTo(map), lyPins = L.layerGroup().addTo(map);
+
+function fitArea(animate = true) {
+  const pts = plan.poly.concat(plan.shops.map(s => [s.lat, s.lng]));
+  if (plan.start) pts.push([plan.start.lat, plan.start.lng]);
+  if (!pts.length) return;
+  const h = $('#sheet').getBoundingClientRect().height;
+  map.fitBounds(L.latLngBounds(pts), {paddingTopLeft: [24, 80], paddingBottomRight: [24, h + 24], animate, maxZoom: 18});
+}
+function drawArea() {
+  lyArea.clearLayers();
+  if (plan.poly.length >= 2) {
+    const shape = plan.poly.length >= 3 ? L.polygon(plan.poly, {color: '#1F5C66', weight: 3, fillColor: '#1F5C66', fillOpacity: .07, dashArray: tool === 'poly' ? '6 6' : null, interactive: false})
+                                        : L.polyline(plan.poly, {color: '#1F5C66', weight: 3, dashArray: '6 6', interactive: false});
+    shape.addTo(lyArea);
+  }
+  if (tab === 'area' || tool === 'poly') plan.poly.forEach((p, i) => {
+    const m = L.marker(p, {draggable: true, icon: L.divIcon({className: '', html: '<div class="vtx"></div>', iconSize: [22, 22], iconAnchor: [11, 11]}), keyboard: false, title: '範圍角落 ' + (i + 1)});
+    m.on('drag', e => { const ll = e.target.getLatLng(); plan.poly[i] = [ll.lat, ll.lng]; drawAreaShapeOnly(); });
+    m.on('dragend', () => { save(); changed('area'); });
+    m.addTo(lyArea);
+  });
+}
+function drawAreaShapeOnly() { lyArea.eachLayer(l => { if (l.setLatLngs) l.setLatLngs(plan.poly); }); }
+function drawStreets() {
+  lyStreets.clearLayers();
+  if (!streets || streetsKey !== polyKey()) return;
+  const G = Core.buildGraph(streets, plan.poly, plan.set);
+  const segs = G.E.map(e => [G.N[e.a], G.N[e.b]]);
+  L.polyline(segs, {color: '#1F5C66', weight: 2, opacity: .35, interactive: false}).addTo(lyStreets);
+}
+function pinIcon(html, size) { return L.divIcon({className: '', html, iconSize: [size, size], iconAnchor: [size / 2, size / 2]}); }
+function drawPins() {
+  lyPins.clearLayers();
+  const order = route ? route.order : null;
+  plan.shops.forEach((s, i) => {
+    const n = order ? order.indexOf(i) : -1;
+    const label = order ? (n >= 0 ? n + 1 : '–') : i + 1;
+    const m = L.marker([s.lat, s.lng], {draggable: true, icon: pinIcon(`<div class="pin${order && n < 0 ? ' dim' : ''}">${label}</div>`, 30), title: s.name});
+    m.on('click', () => editShop(s.id));
+    m.on('dragend', e => { const ll = e.target.getLatLng(); s.lat = ll.lat; s.lng = ll.lng; save(); changed('pins'); });
+    m.addTo(lyPins);
+  });
+  const flag = (p, txt, key) => {
+    const m = L.marker([p.lat, p.lng], {draggable: true, icon: L.divIcon({className: '', html: `<span class="flag">${txt}</span>`, iconSize: [0, 0]}), title: txt});
+    m.on('dragend', e => { const ll = e.target.getLatLng(); p.lat = ll.lat; p.lng = ll.lng; save(); changed('pins'); });
+    m.on('click', () => editPoint(key));
+    m.addTo(lyPins);
+  };
+  if (plan.start) flag(plan.start, '起點', 'start');
+  if (plan.end && plan.endMode === 'custom') flag(plan.end, '終點', 'end');
+}
+function bearing(a, b) { const dx = (b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), dy = b[0] - a[0]; return Math.atan2(dx, dy) * 180 / Math.PI; }
+function drawRoute() {
+  lyRoute.clearLayers();
+  if (!route) return;
+  const col = '#D9602B';
+  const c = route.coords;
+  L.polyline(c, {color: '#fff', weight: 9, opacity: .9, interactive: false, lineJoin: 'round'}).addTo(lyRoute);
+  // fade from light to strong along the walk so direction reads at a glance
+  const chunks = 20, per = Math.max(2, Math.ceil(c.length / chunks));
+  for (let i = 0; i < c.length - 1; i += per - 1) {
+    const part = c.slice(i, i + per), t = i / Math.max(1, c.length - 1);
+    L.polyline(part, {color: col, weight: 5, opacity: .35 + .65 * t, interactive: false, lineJoin: 'round', lineCap: 'round'}).addTo(lyRoute);
+  }
+  const gap = route.mode === 'sweep' ? 260 : 120;
+  const near = plan.shops.map(s => [s.lat, s.lng]).concat(plan.start ? [[plan.start.lat, plan.start.lng]] : []);
+  let acc = 0, next = gap / 2;
+  for (let i = 1; i < c.length; i++) {
+    const d = Core.hav(c[i - 1], c[i]);
+    while (acc + d >= next) {
+      const f = (next - acc) / d, p = [c[i - 1][0] + (c[i][0] - c[i - 1][0]) * f, c[i - 1][1] + (c[i][1] - c[i - 1][1]) * f];
+      const ang = bearing(c[i - 1], c[i]);
+      if (near.some(q => Core.hav(q, p) < 30)) { next += gap; continue; }
+      L.marker(p, {pane: 'arrows', interactive: false, keyboard: false, icon: L.divIcon({className: '', iconSize: [16, 16], iconAnchor: [8, 8],
+        html: `<svg class="arw" viewBox="0 0 16 16" style="transform:rotate(${ang}deg)"><path d="M3 11 8 4l5 7" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 11 8 4l5 7" fill="none" stroke="${col}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`})}).addTo(lyRoute);
+      next += gap;
+    }
+    acc += d;
+  }
+}
+map.on('click', e => {
+  const p = [e.latlng.lat, e.latlng.lng];
+  if (tool === 'poly') { plan.poly.push(p); save(); drawArea(); toolUi(); }
+  else if (tool === 'shop') { const s = {id: uid(), name: '', lat: p[0], lng: p[1], hours: '', note: ''}; plan.shops.push(s); setTool(null); changed('pins'); editShop(s.id, true); }
+  else if (tool === 'start') { plan.start = {name: plan.start?.name || '起點', lat: p[0], lng: p[1]}; setTool(null); changed('pins'); }
+  else if (tool === 'end') { plan.end = {name: plan.end?.name || '終點', lat: p[0], lng: p[1]}; plan.endMode = 'custom'; setTool(null); changed('pins'); }
+});
+
+/* ================= tools ================= */
+const TOOL_TEXT = {
+  poly: () => plan.poly.length < 3 ? `點地圖放下範圍的角，至少 3 個（已放 ${plan.poly.length} 個）` : `已放 ${plan.poly.length} 個角。繼續點可以加角，拖曳白點可以微調`,
+  shop: () => '點地圖上店家的位置，接著填店名',
+  start: () => '點地圖設定起點，例如車站出口',
+  end: () => '點地圖設定終點'
+};
+function setTool(t) { const was = tool; tool = t; if (was && !t && sheetState === 'min') setSheet('half'); toolUi(); drawArea(); }
+function toolUi() {
+  const el = $('#tool');
+  el.classList.toggle('on', !!tool);
+  if (!tool) return;
+  $('#toolText').textContent = TOOL_TEXT[tool]();
+  $('#toolUndo').style.display = tool === 'poly' ? '' : 'none';
+  $('#toolUndo').disabled = !plan.poly.length;
+  $('#toolDone').textContent = tool === 'poly' ? '完成' : '取消';
+  $('#toolDone').disabled = tool === 'poly' && plan.poly.length > 0 && plan.poly.length < 3;
+}
+$('#toolUndo').onclick = () => { plan.poly.pop(); save(); drawArea(); toolUi(); };
+$('#toolDone').onclick = () => { const was = tool; setTool(null); if (was === 'poly') { changed('area'); if (plan.poly.length >= 3) loadStreets(); } };
+
+/* ================= sheet ================= */
+const H = {min: 112, half: 0.48, full: 0.88};
+let sheetState = 'half';
+function setSheet(s) {
+  sheetState = s;
+  const px = s === 'min' ? H.min : Math.round(innerHeight * H[s]);
+  const sh = $('#sheet');
+  sh.style.setProperty('--h', px + 'px');
+  sh.classList.toggle('min', s === 'min');
+  document.documentElement.style.setProperty('--sheetH', px + 'px');
+}
+$('#handle').onclick = () => setSheet(sheetState === 'min' ? 'half' : sheetState === 'half' ? 'full' : 'min');
+let dragY = null;
+$('#handle').addEventListener('touchstart', e => { dragY = e.touches[0].clientY; }, {passive: true});
+$('#handle').addEventListener('touchend', e => { if (dragY == null) return; const dy = e.changedTouches[0].clientY - dragY; dragY = null; if (Math.abs(dy) < 24) return; const order = ['min', 'half', 'full']; let i = order.indexOf(sheetState) + (dy < 0 ? 1 : -1); setSheet(order[Math.max(0, Math.min(2, i))]); });
+addEventListener('resize', () => setSheet(sheetState));
+document.querySelectorAll('.tab').forEach(b => b.onclick = () => { tab = b.dataset.tab; if (sheetState === 'min') setSheet('half'); drawArea(); render(); });
+
+function changed(what) {
+  save();
+  if (what === 'area') { if (streetsKey !== polyKey()) { lyStreets.clearLayers(); } }
+  if (routeFor && routeFor !== routeKey()) { route = null; routeFor = ''; }
+  exportStale = true;
+  drawArea(); drawPins(); drawRoute(); render();
+}
+
+/* ================= streets ================= */
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+const cacheKey = () => 'walkmap.st.' + plan.id;
+function tryCache() {
+  if (streets && streetsKey === polyKey()) return true;
+  try {
+    const c = JSON.parse(localStorage.getItem(cacheKey()) || 'null');
+    if (c && c.key === polyKey()) { streets = {nodes: new Map(c.nodes), ways: c.ways}; streetsKey = c.key; return true; }
+  } catch (e) {}
+  return false;
+}
+async function loadStreets() {
+  if (plan.poly.length < 3) { toast('先框出範圍'); return false; }
+  if (tryCache()) { drawStreets(); render(); return true; }
+  const area = Core.polyArea(plan.poly);
+  if (area > 6e6) { toast('範圍太大了，請縮小到約 2 公里見方以內'); return false; }
+  busy = 'streets'; render();
+  const poly = plan.poly.map(p => p[0].toFixed(6) + ' ' + p[1].toFixed(6)).join(' ');
+  const q = `[out:json][timeout:60];way["highway"](poly:"${poly}");out body;>;out skel qt;`;
+  let data = null, lastErr = '';
+  for (const url of OVERPASS) {
+    try {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 75000);
+      const r = await fetch(url, {method: 'POST', body: 'data=' + encodeURIComponent(q), headers: {'Content-Type': 'application/x-www-form-urlencoded'}, signal: ctl.signal});
+      clearTimeout(t);
+      if (!r.ok) { lastErr = 'HTTP ' + r.status; continue; }
+      data = await r.json(); break;
+    } catch (e) { lastErr = e.name === 'AbortError' ? '逾時' : '連線失敗'; }
+  }
+  busy = '';
+  if (!data) { render(); toast('街道資料載入失敗（' + lastErr + '），稍後再試一次'); return false; }
+  const nodes = new Map(), ways = [];
+  for (const el of data.elements) {
+    if (el.type === 'node') nodes.set(el.id, [el.lat, el.lon]);
+    else if (el.type === 'way') ways.push({tags: el.tags || {}, nodes: el.nodes});
+  }
+  streets = {nodes, ways}; streetsKey = polyKey();
+  try { localStorage.setItem(cacheKey(), JSON.stringify({key: streetsKey, nodes: [...nodes], ways})); } catch (e) {}
+  drawStreets(); render();
+  return true;
+}
+
+/* ================= planning ================= */
+async function planRoute() {
+  if (plan.poly.length < 3) { tab = 'area'; render(); toast('先框出範圍'); return; }
+  if (!plan.shops.length && plan.set.mode === 'route') { tab = 'shops'; render(); toast('先加入至少一間店家'); return; }
+  if (!(await loadStreets())) return;
+  busy = 'route'; render();
+  await new Promise(r => setTimeout(r, 30));
+  const start = plan.start || (plan.shops[0] && {lat: plan.shops[0].lat, lng: plan.shops[0].lng});
+  if (!start) { busy = ''; render(); toast('先設定起點'); return; }
+  const res = Core.plan(streets, plan.poly, {start: [start.lat, start.lng], end: plan.end ? [plan.end.lat, plan.end.lng] : null, endMode: plan.endMode, stops: plan.shops.map(s => [s.lat, s.lng])}, plan.set);
+  busy = '';
+  if (res.error) { route = null; render(); toast(res.error); return; }
+  route = {coords: res.coords, dist: res.dist, unique: res.unique, streetTotal: res.streetTotal, stops: res.stops, order: res.stops.map(s => s.i), unreachable: res.unreachable, mode: plan.set.mode,
+    ways: collectWays(res)};
+  routeFor = routeKey(); exportStale = true;
+  drawPins(); drawRoute(); render();
+  const b = L.latLngBounds(res.coords);
+  const h = $('#sheet').getBoundingClientRect().height;
+  map.fitBounds(b, {paddingTopLeft: [24, 80], paddingBottomRight: [24, h + 24], maxZoom: 18});
+}
+function collectWays(res) { // street pieces inside the area, kept for drawing the export
+  const out = [];
+  const {G} = res;
+  G.E.forEach(e => { if (!e.alive) return; const w = streets.ways[e.w]; out.push({a: G.N[e.a], b: G.N[e.b], cls: Core.roadClass(w.tags.highway), w: e.w}); });
+  return out;
+}
+function etaList() {
+  if (!route) return [];
+  let stay = 0;
+  return route.stops.map(s => { const t = walkMin(s.at) + stay; stay += +plan.set.stay; return {shop: plan.shops[s.i], arrive: clock(plan.set.depart, t), at: s.at}; });
+}
+function navLinks() {
+  if (!route) return [];
+  const st = plan.start || plan.shops[0];
+  const seq = [[st.lat, st.lng], ...route.order.map(i => [plan.shops[i].lat, plan.shops[i].lng])];
+  const last = route.coords[route.coords.length - 1];
+  if (plan.endMode !== 'free') seq.push(last);
+  const links = [];
+  for (let i = 0; i < seq.length - 1; i += 9) {
+    const part = seq.slice(i, i + 10);
+    const f = p => p[0].toFixed(6) + ',' + p[1].toFixed(6);
+    let u = 'https://www.google.com/maps/dir/?api=1&travelmode=walking&origin=' + f(part[0]) + '&destination=' + f(part[part.length - 1]);
+    if (part.length > 2) u += '&waypoints=' + part.slice(1, -1).map(f).join('%7C');
+    links.push(u);
+  }
+  return links;
+}
+
+/* ================= render panels ================= */
+function render() {
+  $('#planName').textContent = plan.name;
+  document.querySelectorAll('.tab').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
+  $('#tsArea').textContent = plan.poly.length >= 3 ? '已框選' : '未設定';
+  $('#tsShops').textContent = plan.shops.length + ' 間';
+  $('#tsRoute').textContent = route ? km(route.dist) : '未規劃';
+  const body = $('#body');
+  body.innerHTML = ({area: pArea, shops: pShops, route: pRoute, export: pExport})[tab]();
+  if (tab === 'export') renderExport();
+}
+const busyRow = txt => `<div class="busy"><i></i>${txt}</div>`;
+function pArea() {
+  const ok = plan.poly.length >= 3, a = Core.polyArea(plan.poly);
+  const loaded = streets && streetsKey === polyKey();
+  let segs = 0, len = 0;
+  if (loaded) { const G = Core.buildGraph(streets, plan.poly, plan.set); segs = G.E.length; len = G.E.reduce((s, e) => s + e.len, 0); }
+  return `<h2>框出要逛的街區</h2>
+  <p class="lead">${ok ? `面積約 ${(a / 1e6).toFixed(2)} 平方公里。拖曳白點可以調整形狀。` : '在地圖上點幾下，把文創區的範圍圈起來。'}</p>
+  <div class="btns">
+    <button class="btn" data-act="drawPoly">${ok ? '重新框選' : '開始框選'}</button>
+    ${ok ? '<button class="btn ghost" data-act="editPoly">加角或微調</button>' : ''}
+  </div>
+  ${ok ? `<div class="card">
+    <div class="stat"><div><b>${loaded ? km(len) : '—'}</b><span>範圍內街道總長</span></div><div><b>${loaded ? Math.round(len / 1000 / plan.set.speed * 60) + ' 分' : '—'}</b><span>全部走一遍至少</span></div></div>
+    ${busy === 'streets' ? busyRow('正在下載街道資料，可能需要 10 秒到 1 分鐘') : loaded ? '' : '<div class="btns"><button class="btn ghost wide" data-act="loadStreets">載入範圍內的街道</button></div>'}
+  </div>
+  <label class="switch"><span>包含小巷與人行步道<br><small class="hint">開啟後會多算很窄的巷子、樓梯和步道</small></span><input type="checkbox" data-set="alleys" ${plan.set.alleys ? 'checked' : ''}></label>
+  ${loaded && len > 8000 ? '<div class="warnbox">街道總長超過 8 公里，用「掃街」會走很久。建議縮小範圍，或改用「順路」。</div>' : ''}
+  <div class="btns"><button class="btn warn" data-act="clearPoly">清除範圍</button></div>` : ''}`;
+}
+function pShops() {
+  const order = route ? route.order : null;
+  const rows = plan.shops.map((s, i) => {
+    const n = order ? order.indexOf(i) : i;
+    return `<button class="row" data-edit="${s.id}"><span class="n">${n >= 0 ? n + 1 : '–'}</span><span class="t"><b>${esc(s.name || '未命名店家')}</b><span>${esc([s.hours, s.note].filter(Boolean).join('・') || '點這裡加營業時間或備註')}</span></span></button>`;
+  }).join('');
+  const endTxt = plan.endMode === 'same' ? '回到起點' : plan.endMode === 'custom' && plan.end ? esc(plan.end.name) : '最後一間店結束';
+  return `<h2>必去店家</h2>
+  <p class="lead">地圖上的編號會依照規劃後的經過順序重新排列。</p>
+  <div class="list">${rows || '<div class="row empty">還沒有店家</div>'}</div>
+  <div class="btns"><button class="btn" data-act="addShop">在地圖上點選新增</button><button class="btn ghost" data-act="pasteShop">貼上 Google 地圖連結</button></div>
+  <h2>起點與終點</h2>
+  <div class="list">
+    <button class="row" data-act="editStart"><span class="n s">起</span><span class="t"><b>${plan.start ? esc(plan.start.name) : '未設定'}</b><span>${plan.start ? '點這裡改名稱或重新選位置' : '沒有設定時，從第一間店出發'}</span></span></button>
+    <button class="row" data-act="editEnd"><span class="n s">終</span><span class="t"><b>${endTxt}</b><span>點這裡選擇結束方式</span></span></button>
+  </div>`;
+}
+function pRoute() {
+  const s = plan.set, sweep = s.mode === 'sweep';
+  let res = '';
+  if (busy === 'route' || busy === 'streets') res = busyRow(busy === 'streets' ? '正在下載街道資料，可能需要 10 秒到 1 分鐘' : '正在計算路線');
+  else if (route) {
+    const walk = walkMin(route.dist), stay = route.stops.length * s.stay, eta = etaList();
+    const rep = route.dist > 0 ? Math.max(0, 1 - route.unique / route.dist) : 0;
+    res = `<div class="card"><div class="stat">
+      <div><b>${km(route.dist)}</b><span>總距離</span></div>
+      <div><b>${mins(walk)}</b><span>純步行</span></div>
+      <div><b>${mins(walk + stay)}</b><span>含逛店</span></div>
+    </div>
+    ${route.mode === 'sweep' ? `<p class="hint">範圍內 ${km(route.streetTotal)} 街道全部走過，其中 ${Math.round(rep * 100)}% 是折返重複的路段。</p>` : ''}</div>
+    ${route.unreachable.length ? `<div class="warnbox">${route.unreachable.map(i => esc(plan.shops[i].name || '未命名店家')).join('、')} 不在範圍內的街道上，沒有排進路線。把範圍拉大一點，或把點位拖到路上。</div>` : ''}
+    <div class="list">
+      <div class="row" style="cursor:default"><span class="n s">起</span><span class="t"><b>${esc(plan.start ? plan.start.name : plan.shops[0].name)}</b></span><span class="r">${esc(s.depart)}</span></div>
+      ${eta.map((e, k) => `<button class="row" data-edit="${e.shop.id}"><span class="n">${k + 1}</span><span class="t"><b>${esc(e.shop.name || '未命名店家')}</b><span>${km(e.at)} 處${e.shop.hours ? '・' + esc(e.shop.hours) : ''}</span></span><span class="r">${e.arrive}</span></button>`).join('')}
+    </div>
+    <div class="links">${navLinks().map((u, i, a) => `<p><a href="${esc(u)}" target="_blank" rel="noopener">用 Google 地圖依序導航${a.length > 1 ? '（第 ' + (i + 1) + ' 段）' : ''}</a></p>`).join('')}</div>`;
+  }
+  return `<h2>規劃方式</h2>
+  <div class="seg" role="group" aria-label="規劃方式"><button data-mode="route" aria-pressed="${!sweep}">順路</button><button data-mode="sweep" aria-pressed="${sweep}">掃街</button></div>
+  <p class="hint">${sweep ? '範圍內每一條街至少走過一次，必去店一定會經過。適合想把整區逛透。' : '用最短的路把必去店串起來。省腳力，適合時間不多。'}</p>
+  <div class="two">
+    <div><label class="f" for="fSpeed">步調</label><select id="fSpeed" data-set="speed"><option value="3" ${s.speed == 3 ? 'selected' : ''}>悠閒 3 km/h</option><option value="4" ${s.speed == 4 ? 'selected' : ''}>一般 4 km/h</option></select></div>
+    <div><label class="f" for="fStay">每間店停留</label><select id="fStay" data-set="stay">${[0, 10, 15, 20, 30, 45].map(v => `<option value="${v}" ${s.stay == v ? 'selected' : ''}>${v} 分鐘</option>`).join('')}</select></div>
+  </div>
+  <label class="f" for="fDepart">出發時間</label><input type="time" id="fDepart" data-set="depart" value="${esc(s.depart)}">
+  <div class="btns"><button class="btn wide" data-act="plan" ${busy ? 'disabled' : ''}>${route ? '重新規劃' : '規劃路線'}</button></div>
+  ${res}`;
+}
+function pExport() {
+  const e = plan.ex;
+  const pals = PALETTES.map(p => `<button class="pal" data-pal="${p.id}" aria-pressed="${e.palette === p.id}"><span class="bar"><i style="background:${p.bg}"></i><i style="background:${p.street}"></i><i style="background:${p.route}"></i><i style="background:${p.pin}"></i></span><b>${p.name}</b><small>${p.note}</small></button>`).join('');
+  return `<h2>匯出地圖圖片</h2>
+  ${route ? '' : '<div class="warnbox">還沒有路線。先到「路線」按規劃，圖片上才會有路線和順序。</div>'}
+  <div class="seg" role="group" aria-label="底圖"><button data-style="illo" aria-pressed="${e.style === 'illo'}">插畫風</button><button data-style="real" aria-pressed="${e.style === 'real'}">真實地圖</button></div>
+  <label class="f">配色</label><div class="sw">${pals}</div>
+  <label class="f" for="fTitle">標題</label><input type="text" id="fTitle" data-ex="title" value="${esc(e.title)}" maxlength="30">
+  <label class="f" for="fSub">副標（日期或備註）</label><input type="text" id="fSub" data-ex="subtitle" value="${esc(e.subtitle)}" maxlength="40">
+  <label class="switch"><span>顯示街道名稱</span><input type="checkbox" data-exb="names" ${e.names ? 'checked' : ''}></label>
+  <label class="switch"><span>下方附店家清單</span><input type="checkbox" data-exb="legend" ${e.legend ? 'checked' : ''}></label>
+  <div class="btns"><button class="btn wide" data-act="saveImg" id="saveImg" disabled>儲存圖片</button></div>
+  <div id="prevWrap">${busyRow('正在繪製預覽')}</div>`;
+}
+
+/* ================= panel events ================= */
+$('#body').addEventListener('click', e => {
+  const t = e.target.closest('[data-act],[data-edit],[data-mode],[data-style],[data-pal]');
+  if (!t) return;
+  if (t.dataset.edit) return editShop(t.dataset.edit);
+  if (t.dataset.mode) { plan.set.mode = t.dataset.mode; return changed('set'); }
+  if (t.dataset.style) { plan.ex.style = t.dataset.style; save(); exportStale = true; return render(); }
+  if (t.dataset.pal) { plan.ex.palette = t.dataset.pal; save(); exportStale = true; drawRoute(); return render(); }
+  const a = t.dataset.act;
+  if (a === 'drawPoly') { plan.poly = []; route = null; save(); setTool('poly'); setSheet('min'); changed('area'); }
+  else if (a === 'editPoly') { setTool('poly'); setSheet('min'); }
+  else if (a === 'clearPoly') { if (t.dataset.sure) { plan.poly = []; route = null; changed('area'); } else { t.dataset.sure = 1; t.textContent = '再按一次確認清除'; } }
+  else if (a === 'loadStreets') loadStreets();
+  else if (a === 'addShop') { setTool('shop'); setSheet('min'); }
+  else if (a === 'pasteShop') pasteShop();
+  else if (a === 'editStart') editPoint('start');
+  else if (a === 'editEnd') editPoint('end');
+  else if (a === 'plan') planRoute();
+  else if (a === 'saveImg') saveImage();
+});
+$('#body').addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.set) { plan.set[t.dataset.set] = t.type === 'checkbox' ? t.checked : (t.dataset.set === 'depart' ? t.value : +t.value); if (t.dataset.set === 'alleys') { drawStreets(); return changed('set'); } save(); exportStale = true; render(); }
+  if (t.dataset.exb) { plan.ex[t.dataset.exb] = t.checked; save(); exportStale = true; renderExport(); }
+});
+$('#body').addEventListener('input', e => {
+  const t = e.target;
+  if (t.dataset.ex) { plan.ex[t.dataset.ex] = t.value; save(); exportStale = true; clearTimeout(t._d); t._d = setTimeout(renderExport, 500); }
+});
+
+/* ================= modals ================= */
+function openModal(html, onReady) { const box = $('#modalBox'); box.innerHTML = html; box.tabIndex = -1; $('#modal').classList.add('on'); onReady && onReady(box); box.focus({preventScroll: true}); }
+function closeModal() { $('#modal').classList.remove('on'); }
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+function editShop(id, isNew) {
+  const s = plan.shops.find(x => x.id === id);
+  if (!s) return;
+  openModal(`<h2>${isNew ? '新增店家' : '編輯店家'}</h2>
+    <label class="f" for="mName">店名</label><input type="text" id="mName" value="${esc(s.name)}" maxlength="40">
+    <label class="f" for="mHours">營業時間</label><input type="text" id="mHours" value="${esc(s.hours)}" placeholder="例如 11:00–19:00，週三休" maxlength="40">
+    <label class="f" for="mNote">備註</label><textarea id="mNote" maxlength="80" placeholder="例如 必買耳環">${esc(s.note)}</textarea>
+    <p class="hint">位置要調整的話，直接在地圖上拖曳這間店的編號。</p>
+    <div class="btns"><button class="btn" id="mSave">儲存</button><button class="btn warn" id="mDel">${isNew ? '取消' : '刪除'}</button></div>`, box => {
+    box.querySelector('#mSave').onclick = () => { s.name = box.querySelector('#mName').value.trim(); s.hours = box.querySelector('#mHours').value.trim(); s.note = box.querySelector('#mNote').value.trim(); closeModal(); changed('pins'); };
+    box.querySelector('#mDel').onclick = e => {
+      if (!isNew && !e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = '再按一次確認刪除'; return; }
+      plan.shops = plan.shops.filter(x => x.id !== id); closeModal(); changed('pins');
+    };
+  });
+}
+function pasteShop() {
+  openModal(`<h2>貼上 Google 地圖連結</h2>
+    <p class="lead">在 Google 地圖打開店家，按「分享」複製連結，或長按地圖複製座標，貼到下面。</p>
+    <label class="f" for="mUrl">連結或座標</label><input type="text" id="mUrl" placeholder="https://www.google.com/maps/place/… 或 33.5859, 130.3971">
+    <label class="f" for="mName2">店名</label><input type="text" id="mName2" maxlength="40">
+    <p class="hint" id="mMsg"></p>
+    <div class="btns"><button class="btn" id="mAdd">加入</button><button class="btn ghost" id="mCancel">取消</button></div>`, box => {
+    const url = box.querySelector('#mUrl'), nm = box.querySelector('#mName2'), msg = box.querySelector('#mMsg');
+    url.addEventListener('input', () => { const n = placeName(url.value); if (n && !nm.value) nm.value = n; const p = parseLatLng(url.value); msg.textContent = p ? `讀到座標 ${p[0].toFixed(5)}, ${p[1].toFixed(5)}` : /goo\.gl|maps\.app/.test(url.value) ? '短網址讀不到座標。請在瀏覽器打開連結，等網址變長後再複製；或長按地圖上的點複製座標。' : ''; });
+    box.querySelector('#mCancel').onclick = closeModal;
+    box.querySelector('#mAdd').onclick = () => {
+      const p = parseLatLng(url.value);
+      if (!p) { msg.textContent = '讀不到座標，請確認貼上的是完整連結或「緯度, 經度」。'; return; }
+      plan.shops.push({id: uid(), name: nm.value.trim() || placeName(url.value) || '未命名店家', lat: p[0], lng: p[1], hours: '', note: ''});
+      closeModal(); changed('pins'); map.panTo(p);
+    };
+  });
+}
+function editPoint(key) {
+  if (key === 'start') {
+    openModal(`<h2>起點</h2>
+      <label class="f" for="mPN">名稱</label><input type="text" id="mPN" value="${esc(plan.start?.name || '')}" placeholder="例如 藥院大通站" maxlength="30">
+      <div class="btns"><button class="btn" id="mPick">${plan.start ? '在地圖上重新選位置' : '在地圖上選位置'}</button>${plan.start ? '<button class="btn ghost" id="mOk">只改名稱</button>' : ''}</div>`, box => {
+      const nm = () => box.querySelector('#mPN').value.trim() || '起點';
+      box.querySelector('#mPick').onclick = () => { plan.start = plan.start || {lat: 0, lng: 0}; plan.start.name = nm(); closeModal(); setTool('start'); setSheet('min'); };
+      const ok = box.querySelector('#mOk'); if (ok) ok.onclick = () => { plan.start.name = nm(); closeModal(); changed('pins'); };
+    });
+    return;
+  }
+  const m = plan.endMode;
+  openModal(`<h2>終點</h2>
+    <div class="seg" role="group"><button data-em="free" aria-pressed="${m === 'free'}">最後一間店</button><button data-em="same" aria-pressed="${m === 'same'}">回到起點</button><button data-em="custom" aria-pressed="${m === 'custom'}">自訂</button></div>
+    <div id="mCustom" style="display:${m === 'custom' ? 'block' : 'none'}">
+      <label class="f" for="mEN">名稱</label><input type="text" id="mEN" value="${esc(plan.end?.name || '')}" placeholder="例如 天神南站" maxlength="30">
+      <div class="btns"><button class="btn" id="mPickE">在地圖上選位置</button></div>
+    </div>
+    <div class="btns"><button class="btn ghost" id="mClose">完成</button></div>`, box => {
+    box.querySelectorAll('[data-em]').forEach(b => b.onclick = () => {
+      plan.endMode = b.dataset.em;
+      box.querySelectorAll('[data-em]').forEach(x => x.setAttribute('aria-pressed', x === b));
+      box.querySelector('#mCustom').style.display = plan.endMode === 'custom' ? 'block' : 'none';
+      if (plan.endMode === 'custom' && !plan.end) plan.endMode = 'custom';
+      changed('pins');
+    });
+    box.querySelector('#mPickE').onclick = () => { plan.end = plan.end || {lat: 0, lng: 0}; plan.end.name = box.querySelector('#mEN').value.trim() || '終點'; closeModal(); setTool('end'); setSheet('min'); };
+    box.querySelector('#mClose').onclick = () => { if (plan.end) plan.end.name = box.querySelector('#mEN').value.trim() || plan.end.name; if (plan.endMode === 'custom' && !plan.end) plan.endMode = 'free'; closeModal(); changed('pins'); };
+  });
+}
+function openPlans() {
+  const rows = db.plans.map(p => `<button class="row" data-open="${p.id}"><span class="t"><b>${esc(p.name)}</b><span>${p.shops.length} 間店家${p.id === plan.id ? '・目前' : ''}</span></span></button>`).join('');
+  openModal(`<h2>散步方案</h2>
+    <label class="f" for="mPlanName">目前方案名稱</label><input type="text" id="mPlanName" value="${esc(plan.name)}" maxlength="30">
+    <div class="list" style="margin-top:12px">${rows}</div>
+    <div class="btns"><button class="btn" id="mNew">新增方案</button><button class="btn ghost" id="mExp">備份方案檔</button><button class="btn ghost" id="mImp">匯入方案檔</button></div>
+    <div class="btns"><button class="btn warn" id="mDelP">刪除目前方案</button><button class="btn ghost" id="mDone">完成</button></div>`, box => {
+    const nm = box.querySelector('#mPlanName');
+    nm.oninput = () => { plan.name = nm.value.trim() || '未命名方案'; save(); $('#planName').textContent = plan.name; };
+    box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { switchPlan(b.dataset.open); closeModal(); });
+    box.querySelector('#mNew').onclick = () => { const c = map.getCenter(); const p = blankPlan([c.lat, c.lng]); db.plans.push(p); switchPlan(p.id); closeModal(); tab = 'area'; render(); setTool('poly'); setSheet('min'); };
+    box.querySelector('#mExp').onclick = () => shareFile(new Blob([JSON.stringify(plan, null, 1)], {type: 'application/json'}), plan.name + '.json');
+    box.querySelector('#mImp').onclick = () => $('#importFile').click();
+    box.querySelector('#mDone').onclick = closeModal;
+    box.querySelector('#mDelP').onclick = e => {
+      if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = '再按一次確認刪除'; return; }
+      db.plans = db.plans.filter(p => p.id !== plan.id);
+      try { localStorage.removeItem(cacheKey()); } catch (x) {}
+      if (!db.plans.length) db.plans.push(samplePlan());
+      switchPlan(db.plans[0].id); closeModal();
+    };
+  });
+}
+$('#importFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const p = JSON.parse(await f.text());
+    if (!Array.isArray(p.poly) || !Array.isArray(p.shops)) throw 0;
+    p.id = uid(); db.plans.push(p); switchPlan(p.id); closeModal(); toast('已匯入「' + (p.name || '方案') + '」');
+  } catch (x) { toast('這個檔案不是散步方案檔'); }
+};
+function switchPlan(id) {
+  plan = db.plans.find(p => p.id === id) || db.plans[0];
+  streets = null; streetsKey = ''; route = null; routeFor = ''; exportStale = true;
+  save(); tryCache(); drawArea(); drawStreets(); drawPins(); drawRoute(); render();
+  if (plan.poly.length) fitArea(false); else if (plan.center) map.setView(plan.center, 16);
+}
+$('#planBtn').onclick = openPlans;
+$('#fitBtn').onclick = () => fitArea();
+
+/* ================= export ================= */
+function shareFile(blob, name) {
+  const file = new File([blob], name, {type: blob.type});
+  if (navigator.canShare && navigator.canShare({files: [file]})) {
+    navigator.share({files: [file], title: name}).catch(() => {});
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function saveImage() { if (exportFile) shareFile(exportFile, (plan.ex.title || '散步地圖').replace(/[\\/:*?"<>|]/g, '') + '.png'); }
+let fontReady = null;
+function loadFont() {
+  if (fontReady) return fontReady;
+  const l = document.createElement('link');
+  l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@400;700&display=swap';
+  document.head.appendChild(l);
+  fontReady = Promise.race([
+    new Promise(r => { l.onload = () => Promise.all([document.fonts.load('700 40px "LXGW WenKai TC"', '散步地圖起點終點營業時間'), document.fonts.load('400 28px "LXGW WenKai TC"', '散步地圖起點終點營業時間')]).then(r, r); l.onerror = r; }),
+    new Promise(r => setTimeout(r, 5000))
+  ]);
+  return fontReady;
+}
+let renderSeq = 0;
+async function renderExport() {
+  if (tab !== 'export') return;
+  const wrap = $('#prevWrap'), btn = $('#saveImg');
+  if (!wrap) return;
+  if (!exportStale && exportUrl) { wrap.innerHTML = `<img class="prev" alt="匯出預覽" src="${exportUrl}">`; btn.disabled = false; return; }
+  const seq = ++renderSeq;
+  btn.disabled = true;
+  wrap.innerHTML = busyRow('正在繪製預覽');
+  try {
+    const canvas = await Poster.draw(posterData());
+    if (seq !== renderSeq) return;
+    const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+    if (exportUrl) URL.revokeObjectURL(exportUrl);
+    exportUrl = URL.createObjectURL(blob); exportFile = blob; exportStale = false;
+    if (tab !== 'export') return;
+    $('#prevWrap').innerHTML = `<img class="prev" alt="匯出預覽" src="${exportUrl}">`;
+    $('#saveImg').disabled = false;
+  } catch (err) {
+    console.error(err);
+    if ($('#prevWrap')) $('#prevWrap').innerHTML = '<div class="warnbox">預覽繪製失敗。真實地圖需要網路下載底圖，請確認連線後再試。</div>';
+  }
+}
+function posterData() {
+  const pal = PALETTES.find(p => p.id === plan.ex.palette) || PALETTES[0];
+  let ways = route ? route.ways : null;
+  if (!ways && streets && streetsKey === polyKey()) { const G = Core.buildGraph(streets, plan.poly, plan.set); ways = G.E.map(e => ({a: G.N[e.a], b: G.N[e.b], cls: Core.roadClass(streets.ways[e.w].tags.highway), w: e.w})); }
+  const names = {};
+  if (ways && streets) ways.forEach(w => { const n = streets.ways[w.w] && streets.ways[w.w].tags.name; if (n && !/号線$|號線$/.test(n)) (names[n] = names[n] || []).push(w); });
+  const eta = etaList();
+  const stops = route ? eta.map(e => e.shop) : plan.shops;
+  return {pal, ex: plan.ex, poly: plan.poly, ways: ways || [], names, route: route ? route.coords : null,
+    stops: stops.map((s, k) => ({n: k + 1, name: s.name || '未命名店家', hours: s.hours, note: s.note, lat: s.lat, lng: s.lng, eta: eta[k] ? eta[k].arrive : ''})),
+    start: plan.start || null, end: route ? (plan.endMode === 'custom' && plan.end ? plan.end : plan.endMode === 'same' ? plan.start : null) : null,
+    summary: route ? `${route.mode === 'sweep' ? '掃街' : '順路'}・${km(route.dist)}・步行約 ${mins(walkMin(route.dist))}` : '', loadFont};
+}
+
+/* ---- poster renderer ---- */
+const Poster = (() => {
+  const W = 1600, M = 72;
+  function merc(p) { const s = Math.sin(p[0] * Math.PI / 180); return [(p[1] + 180) / 360 * 256, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256]; }
+  function noise(x, y) { return [Math.sin(x * .031 + y * .017) + Math.sin(x * .013 - y * .029 + 1.3) * .7, Math.sin(y * .027 - x * .011 + 2.1) + Math.sin(x * .021 + y * .009 + .4) * .7]; }
+  function wob(pts, amp) {
+    if (!amp) return pts;
+    const out = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], L = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.round(L / 22));
+      for (let k = 0; k < n; k++) { const t = k / n, x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t, d = noise(x, y); out.push([x + d[0] * amp, y + d[1] * amp]); }
+    }
+    const l = pts[pts.length - 1], d = noise(l[0], l[1]);
+    out.push([l[0] + d[0] * amp, l[1] + d[1] * amp]);
+    return out;
+  }
+  function line(ctx, pts) { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); }
+  function wrap(ctx, text, maxW) {
+    const out = []; let cur = '';
+    for (const ch of String(text)) { if (ctx.measureText(cur + ch).width > maxW && cur) { out.push(cur); cur = ch; } else cur += ch; }
+    if (cur) out.push(cur);
+    return out;
+  }
+  function rr(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+  const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  function tile(url) { return new Promise(res => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => res(null); im.src = url; }); }
+
+  async function draw(d) {
+    const pal = d.pal, real = d.ex.style === 'real', tech = pal.style === 'tech';
+    if (!tech) await d.loadFont();
+    const F = tech ? '-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif' : '"LXGW WenKai TC","PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif';
+    const font = (w, s) => `${w} ${s}px ${F}`;
+    // geometry
+    const pts = d.poly.concat(d.stops.map(s => [s.lat, s.lng]), d.route || []);
+    if (d.start) pts.push([d.start.lat, d.start.lng]);
+    if (!pts.length) throw new Error('empty');
+    const mp = pts.map(merc);
+    let x0 = Math.min(...mp.map(p => p[0])), x1 = Math.max(...mp.map(p => p[0])), y0 = Math.min(...mp.map(p => p[1])), y1 = Math.max(...mp.map(p => p[1]));
+    const padX = (x1 - x0) * .08 + 1e-6, padY = (y1 - y0) * .08 + 1e-6;
+    x0 -= padX; x1 += padX; y0 -= padY; y1 += padY;
+    const mapW = W - M * 2, maxH = mapW * 1.25;
+    let s = Math.min(mapW / (x1 - x0), maxH / (y1 - y0));
+    const mapH = Math.round(Math.max(mapW * .62, (y1 - y0) * s));
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const mapX = M, titleH = 210, mapY = titleH;
+    const P = ll => { const m = merc(ll); return [mapX + mapW / 2 + (m[0] - cx) * s, mapY + mapH / 2 + (m[1] - cy) * s]; };
+    // legend size
+    const meas = document.createElement('canvas').getContext('2d');
+    const colW = (W - M * 2 - 48) / 2;
+    const items = [];
+    if (d.start) items.push({mark: '起', name: d.start.name, sub: ''});
+    d.stops.forEach(s => items.push({mark: String(s.n), name: s.name, sub: [s.eta ? s.eta + ' 抵達' : '', s.hours, s.note].filter(Boolean).join('　')}));
+    if (d.end && d.end !== d.start) items.push({mark: '終', name: d.end.name, sub: ''});
+    let legendH = 0;
+    const laid = [];
+    if (d.ex.legend && items.length) {
+      meas.font = font(400, 26);
+      const rows = items.map(it => { const sub = it.sub ? wrap(meas, it.sub, colW - 64) : []; return {it, sub, h: 46 + sub.length * 36 + 18}; });
+      const half = Math.ceil(rows.length / 2);
+      let ya = 0, yb = 0;
+      rows.forEach((r, i) => { if (i < half) { laid.push({...r, col: 0, y: ya}); ya += r.h; } else { laid.push({...r, col: 1, y: yb}); yb += r.h; } });
+      legendH = 64 + Math.max(ya, yb) + 20;
+    }
+    const H = Math.round(mapY + mapH + 40 + legendH + 70);
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = pal.bg; ctx.fillRect(0, 0, W, H);
+    // paper grain or grid
+    if (tech) {
+      ctx.strokeStyle = 'rgba(24,33,44,.06)'; ctx.lineWidth = 1;
+      for (let x = mapX; x <= mapX + mapW; x += 40) { ctx.beginPath(); ctx.moveTo(x + .5, mapY); ctx.lineTo(x + .5, mapY + mapH); ctx.stroke(); }
+      for (let y = mapY; y <= mapY + mapH; y += 40) { ctx.beginPath(); ctx.moveTo(mapX, y + .5); ctx.lineTo(mapX + mapW, y + .5); ctx.stroke(); }
+    } else {
+      let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      ctx.fillStyle = pal.id === 'night' ? 'rgba(255,255,255,.035)' : 'rgba(80,60,30,.045)';
+      for (let i = 0; i < 2600; i++) ctx.fillRect(rnd() * W, rnd() * H, 1.6, 1.6);
+    }
+    // map
+    ctx.save();
+    rr(ctx, mapX, mapY, mapW, mapH, tech ? 4 : 22); ctx.clip();
+    if (real) {
+      const z = Math.max(12, Math.min(19, Math.round(Math.log2(s)) - 1));
+      const n = 2 ** z, ts = 256 / n * s; // tile size in px
+      const wx0 = (cx - mapW / 2 / s) / 256 * n, wy0 = (cy - mapH / 2 / s) / 256 * n, wx1 = (cx + mapW / 2 / s) / 256 * n, wy1 = (cy + mapH / 2 / s) / 256 * n;
+      const jobs = [];
+      for (let tx = Math.floor(wx0); tx <= Math.floor(wx1); tx++) for (let ty = Math.floor(wy0); ty <= Math.floor(wy1); ty++) {
+        const sub = 'abcd'[(tx + ty) % 4];
+        jobs.push(tile(`https://${sub}.basemaps.cartocdn.com/${pal.id === 'night' ? 'dark_all' : 'rastertiles/voyager'}/${z}/${tx}/${ty}@2x.png`).then(im => ({im, tx, ty})));
+      }
+      const tiles = await Promise.all(jobs);
+      if (!tiles.some(t => t.im)) throw new Error('tiles');
+      tiles.forEach(t => { if (t.im) ctx.drawImage(t.im, mapX + mapW / 2 + (t.tx * 256 / n - cx) * s, mapY + mapH / 2 + (t.ty * 256 / n - cy) * s, ts + .6, ts + .6); });
+      ctx.fillStyle = pal.id === 'night' ? 'rgba(27,36,48,.18)' : 'rgba(255,255,255,.12)'; ctx.fillRect(mapX, mapY, mapW, mapH);
+    } else {
+      ctx.fillStyle = pal.area; ctx.globalAlpha = .55; ctx.fillRect(mapX, mapY, mapW, mapH); ctx.globalAlpha = 1;
+    }
+    // area outline
+    if (d.poly.length >= 3) {
+      const pp = d.poly.map(P);
+      if (!real) { ctx.fillStyle = pal.area; line(ctx, wob(pp.concat([pp[0]]), tech ? 0 : 2)); ctx.closePath(); ctx.fill(); }
+      ctx.setLineDash(tech ? [8, 6] : [2, 12]); ctx.lineCap = 'round'; ctx.lineWidth = tech ? 2 : 4; ctx.strokeStyle = pal.sub; ctx.globalAlpha = .7;
+      line(ctx, pp.concat([pp[0]])); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+    }
+    // streets
+    const amp = tech || real ? 0 : 1.6;
+    const wid = tech ? [3, 5, 7, 10] : [8, 13, 17, 24];
+    const segs = d.ways.map(w => ({p: wob([P(w.a), P(w.b)], amp), c: w.cls}));
+    if (!real) {
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      if (pal.edge !== pal.street) { ctx.strokeStyle = pal.edge; segs.forEach(g => { ctx.lineWidth = wid[g.c] + 4; line(ctx, g.p); ctx.stroke(); }); }
+      ctx.strokeStyle = pal.street; segs.forEach(g => { ctx.lineWidth = wid[g.c]; line(ctx, g.p); ctx.stroke(); });
+    }
+    const boxes = [];
+    // street names
+    if (d.ex.names && !real) {
+      const fs = tech ? 19 : 22;
+      ctx.font = font(tech ? 500 : 700, fs);
+      const cand = Object.entries(d.names).map(([name, ws]) => { const best = ws.map(w => ({w, p0: P(w.a), p1: P(w.b)})).map(o => ({...o, L: Math.hypot(o.p1[0] - o.p0[0], o.p1[1] - o.p0[1])})).sort((a, b) => b.L - a.L)[0]; return {name, ...best, tot: ws.length}; }).sort((a, b) => b.tot - a.tot);
+      let placed = 0;
+      for (const c of cand) {
+        if (placed >= 14) break;
+        const tw = ctx.measureText(c.name).width;
+        if (c.L < tw + 30) continue;
+        let ang = Math.atan2(c.p1[1] - c.p0[1], c.p1[0] - c.p0[0]);
+        if (ang > Math.PI / 2) ang -= Math.PI; if (ang < -Math.PI / 2) ang += Math.PI;
+        const mx = (c.p0[0] + c.p1[0]) / 2, my = (c.p0[1] + c.p1[1]) / 2;
+        const ex = Math.abs(Math.cos(ang)) * tw / 2 + Math.abs(Math.sin(ang)) * fs / 2, ey = Math.abs(Math.sin(ang)) * tw / 2 + Math.abs(Math.cos(ang)) * fs / 2;
+        const b = {x: mx - ex, y: my - ey, w: ex * 2, h: ey * 2};
+        if (boxes.some(o => hit(o, b)) || b.x < mapX || b.x + b.w > mapX + mapW || b.y < mapY || b.y + b.h > mapY + mapH) continue;
+        boxes.push(b); placed++;
+        ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
+        ctx.fillStyle = pal.label; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(c.name, 0, 1); ctx.restore();
+      }
+    }
+    // route
+    if (d.route && d.route.length > 1) {
+      const rp = wob(d.route.map(P), tech || real ? 0 : .9);
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.strokeStyle = real ? '#FFFFFF' : pal.bg; ctx.globalAlpha = real ? .9 : 1; ctx.lineWidth = tech ? 9 : 14; line(ctx, rp); ctx.stroke(); ctx.globalAlpha = 1;
+      ctx.strokeStyle = pal.route; ctx.lineWidth = tech ? 4.5 : 7;
+      if (!tech) ctx.setLineDash([]);
+      line(ctx, rp); ctx.stroke();
+      // arrows
+      let acc = 0, next = 70;
+      for (let i = 1; i < rp.length; i++) {
+        const [ax, ay] = rp[i - 1], [bx, by] = rp[i], L = Math.hypot(bx - ax, by - ay);
+        while (acc + L >= next) {
+          const f = (next - acc) / L, x = ax + (bx - ax) * f, y = ay + (by - ay) * f, a = Math.atan2(by - ay, bx - ax);
+          ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+          ctx.beginPath(); ctx.moveTo(-7, -7); ctx.lineTo(4, 0); ctx.lineTo(-7, 7);
+          ctx.strokeStyle = real ? '#fff' : pal.bg; ctx.lineWidth = tech ? 6 : 8; ctx.stroke();
+          ctx.strokeStyle = pal.route; ctx.lineWidth = tech ? 2.5 : 3.5; ctx.stroke();
+          ctx.restore();
+          next += 150;
+        }
+        acc += L;
+      }
+    }
+    // start / end flags
+    const flag = (p, txt) => {
+      const [x, y] = P([p.lat, p.lng]);
+      ctx.font = font(700, 24); const tw = ctx.measureText(txt).width;
+      const w = tw + 28, h = 40;
+      ctx.fillStyle = pal.ink; rr(ctx, x - w / 2, y - h / 2, w, h, tech ? 4 : 20); ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = pal.bg; ctx.stroke();
+      ctx.fillStyle = pal.bg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(txt, x, y + 1);
+      boxes.push({x: x - w / 2, y: y - h / 2, w, h});
+    };
+    if (d.start) flag(d.start, d.end && d.end === d.start ? '起終點' : '起點');
+    if (d.end && d.end !== d.start) flag(d.end, '終點');
+    // stops
+    const R = 22;
+    const pins = d.stops.map(s => ({s, p: P([s.lat, s.lng])}));
+    pins.forEach(({p}) => boxes.push({x: p[0] - R, y: p[1] - R, w: R * 2, h: R * 2}));
+    ctx.font = font(700, 26);
+    pins.forEach(({s, p}) => {
+      const tw = ctx.measureText(s.name).width + 24, th = 40;
+      const opts = [[R + 8, -th / 2], [-R - 8 - tw, -th / 2], [-tw / 2, -R - 8 - th], [-tw / 2, R + 8]];
+      let pick = null;
+      for (const [dx, dy] of opts) { const b = {x: p[0] + dx, y: p[1] + dy, w: tw, h: th}; if (b.x > mapX + 4 && b.x + b.w < mapX + mapW - 4 && b.y > mapY + 4 && b.y + b.h < mapY + mapH - 4 && !boxes.some(o => hit(o, b))) { pick = b; break; } }
+      if (!pick) return;
+      boxes.push(pick);
+      ctx.fillStyle = real ? 'rgba(255,255,255,.94)' : pal.bg; ctx.globalAlpha = real ? 1 : .92;
+      rr(ctx, pick.x, pick.y, pick.w, pick.h, tech ? 3 : 12); ctx.fill(); ctx.globalAlpha = 1;
+      if (tech) { ctx.strokeStyle = pal.street; ctx.lineWidth = 1.5; ctx.stroke(); }
+      ctx.fillStyle = real ? '#1F1D1A' : pal.ink; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillText(s.name, pick.x + 12, pick.y + th / 2 + 1);
+    });
+    pins.forEach(({s, p}) => {
+      ctx.fillStyle = pal.pin; ctx.strokeStyle = real ? '#fff' : pal.bg; ctx.lineWidth = 4;
+      if (tech) { rr(ctx, p[0] - R, p[1] - R, R * 2, R * 2, 5); } else { ctx.beginPath(); ctx.arc(p[0], p[1], R, 0, Math.PI * 2); }
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = pal.pinInk; ctx.font = font(700, 24); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(s.n), p[0], p[1] + 1);
+    });
+    // scale bar
+    const latC = d.poly[0] ? d.poly[0][0] : d.stops[0].lat;
+    const realM = 40075016.686 / 256 * Math.cos(latC * Math.PI / 180) / s;
+    const step = [50, 100, 200, 250, 500, 1000].find(v => v / realM > 120) || 1000;
+    const bw = step / realM, bx = mapX + 28, by = mapY + mapH - 34;
+    ctx.fillStyle = real ? 'rgba(255,255,255,.9)' : pal.bg; ctx.globalAlpha = .9; rr(ctx, bx - 12, by - 34, bw + 24 + 80, 52, 8); ctx.fill(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = real ? '#1F1D1A' : pal.ink; ctx.lineWidth = 3; ctx.lineCap = 'butt';
+    ctx.beginPath(); ctx.moveTo(bx, by - 10); ctx.lineTo(bx, by); ctx.lineTo(bx + bw, by); ctx.lineTo(bx + bw, by - 10); ctx.stroke();
+    ctx.fillStyle = real ? '#1F1D1A' : pal.ink; ctx.font = font(500, 20); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(step >= 1000 ? step / 1000 + ' 公里' : step + ' 公尺', bx + bw + 10, by);
+    // north
+    const nx = mapX + mapW - 40, ny = mapY + 46;
+    ctx.fillStyle = real ? 'rgba(255,255,255,.9)' : pal.bg; ctx.beginPath(); ctx.arc(nx, ny, 24, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = real ? '#1F1D1A' : pal.ink; ctx.beginPath(); ctx.moveTo(nx, ny - 17); ctx.lineTo(nx + 8, ny + 6); ctx.lineTo(nx, ny + 1); ctx.lineTo(nx - 8, ny + 6); ctx.closePath(); ctx.fill();
+    ctx.font = font(700, 15); ctx.textAlign = 'center'; ctx.fillText('N', nx, ny + 21);
+    ctx.restore();
+    if (tech) { ctx.strokeStyle = pal.ink; ctx.lineWidth = 2; rr(ctx, mapX, mapY, mapW, mapH, 4); ctx.stroke(); }
+    // title
+    ctx.fillStyle = pal.ink; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.font = font(700, tech ? 58 : 66);
+    const tl = wrap(ctx, d.ex.title || '散步地圖', W - M * 2)[0];
+    ctx.fillText(tl, M, 112);
+    ctx.fillStyle = pal.sub; ctx.font = font(400, 30);
+    ctx.fillText([d.ex.subtitle, d.summary].filter(Boolean).join('　'), M, 164);
+    // legend
+    if (legendH) {
+      const ly = mapY + mapH + 48;
+      ctx.fillStyle = pal.ink; ctx.font = font(700, 32); ctx.fillText(d.route ? '經過順序' : '店家', M, ly + 30);
+      laid.forEach(r => {
+        const x = M + r.col * (colW + 48), y = ly + 64 + r.y;
+        const special = /[起終]/.test(r.it.mark);
+        ctx.fillStyle = special ? pal.ink : pal.pin;
+        if (tech || special) { rr(ctx, x, y, 40, 40, tech ? 5 : 20); ctx.fill(); } else { ctx.beginPath(); ctx.arc(x + 20, y + 20, 20, 0, Math.PI * 2); ctx.fill(); }
+        ctx.fillStyle = special ? pal.bg : pal.pinInk; ctx.font = font(700, 21); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(r.it.mark, x + 20, y + 21);
+        ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+        ctx.fillStyle = pal.ink; ctx.font = font(700, 30);
+        ctx.fillText(wrap(ctx, r.it.name, colW - 64)[0], x + 58, y + 31);
+        ctx.fillStyle = pal.sub; ctx.font = font(400, 26);
+        r.sub.forEach((ln, k) => ctx.fillText(ln, x + 58, y + 70 + k * 36));
+      });
+    }
+    ctx.fillStyle = pal.sub; ctx.globalAlpha = .8; ctx.font = font(400, 18); ctx.textAlign = 'right';
+    ctx.fillText('地圖資料 © OpenStreetMap 貢獻者' + (real ? '　底圖 © CARTO' : ''), W - M, H - 30);
+    ctx.globalAlpha = 1;
+    return cv;
+  }
+  return {draw};
+})();
+
+/* ================= start ================= */
+setSheet('half');
+tryCache();
+drawArea(); drawStreets(); drawPins(); render();
+setTimeout(() => fitArea(false), 50);
+}
+</script>
+</body>
+</html>
