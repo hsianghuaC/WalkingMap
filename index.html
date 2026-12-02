@@ -514,7 +514,39 @@ function placeName(txt) { const m = (txt || '').match(/\/place\/([^/@]+)/); retu
 
 /* ================= map ================= */
 const map = L.map('map', {zoomControl: false, attributionControl: true, tap: true}).setView(plan.poly[0] || plan.center || [25.04, 121.53], 16);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {subdomains: 'abcd', maxZoom: 20, attribution: '© OpenStreetMap 貢獻者 © CARTO'}).addTo(map);
+// Base map: free providers that work without a key, even when the page is opened as a local file
+// (OpenStreetMap's own tiles block pages without a web address, and CARTO now asks for an API key). On start we test one tile from each and keep the first that answers;
+// if a provider starts failing while in use (for example it begins to ask for an API key), we move to the next one.
+const TILES = [
+  {id: 'esri', url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', subs: '', max: 19, retina: false, attr: '© Esri・© OpenStreetMap 貢獻者', credit: '底圖 © Esri'},
+  {id: 'hot', url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png', subs: 'abc', max: 19, retina: false, attr: '© OpenStreetMap 貢獻者・OSM France', credit: '底圖 © OSM France'}
+];
+let tileIdx = 0, baseLayer = null, tileErrs = 0;
+function tileUrl(p, z, x, y) { return p.url.replace('{s}', p.subs ? p.subs[(x + y) % p.subs.length] : '').replace('{z}', z).replace('{x}', x).replace('{y}', y); }
+function useTiles(i) {
+  tileIdx = i; tileErrs = 0;
+  const p = TILES[i];
+  if (baseLayer) map.removeLayer(baseLayer);
+  baseLayer = L.tileLayer(p.url, {subdomains: p.subs || 'a', maxZoom: 20, maxNativeZoom: p.max, attribution: p.attr, crossOrigin: 'anonymous'});
+  baseLayer.on('tileerror', () => { if (++tileErrs === 6 && tileIdx < TILES.length - 1) { useTiles(tileIdx + 1); toast('底圖服務沒有回應，已自動換一個'); } });
+  baseLayer.on('tileload', () => { tileErrs = Math.max(0, tileErrs - 1); });
+  baseLayer.addTo(map);
+}
+async function probeTiles() {
+  const c = map.getCenter(), z = 15, n = 2 ** z;
+  const x = Math.floor((c.lng + 180) / 360 * n), y = Math.floor((1 - Math.log(Math.tan(c.lat * Math.PI / 180) + 1 / Math.cos(c.lat * Math.PI / 180)) / Math.PI) / 2 * n);
+  for (let i = 0; i < TILES.length; i++) {
+    try {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 6000);
+      const r = await fetch(tileUrl(TILES[i], z, x, y), {signal: ctl.signal, mode: 'cors'});
+      clearTimeout(t);
+      if (r.ok && /^image\//.test(r.headers.get('content-type') || '')) return i;
+    } catch (e) {}
+  }
+  return 0;
+}
+useTiles(0);
+probeTiles().then(i => { if (i !== tileIdx) useTiles(i); });
 map.attributionControl.setPrefix(false);
 map.createPane('arrows'); map.getPane('arrows').style.zIndex = 450;
 const lyStreets = L.layerGroup().addTo(map), lyArea = L.layerGroup().addTo(map), lyRoute = L.layerGroup().addTo(map), lyPins = L.layerGroup().addTo(map);
@@ -1122,18 +1154,18 @@ const Poster = (() => {
     ctx.save();
     rr(ctx, mapX, mapY, mapW, mapH, tech ? 4 : 22); ctx.clip();
     if (real) {
-      const z = Math.max(12, Math.min(19, Math.round(Math.log2(s)) - 1));
+      const tp = TILES[tileIdx];
+      const z = Math.max(12, Math.min(tp.max, Math.round(Math.log2(s)) - (tp.retina ? 1 : 0)));
       const n = 2 ** z, ts = 256 / n * s; // tile size in px
       const wx0 = (cx - mapW / 2 / s) / 256 * n, wy0 = (cy - mapH / 2 / s) / 256 * n, wx1 = (cx + mapW / 2 / s) / 256 * n, wy1 = (cy + mapH / 2 / s) / 256 * n;
       const jobs = [];
       for (let tx = Math.floor(wx0); tx <= Math.floor(wx1); tx++) for (let ty = Math.floor(wy0); ty <= Math.floor(wy1); ty++) {
-        const sub = 'abcd'[(tx + ty) % 4];
-        jobs.push(tile(`https://${sub}.basemaps.cartocdn.com/${pal.id === 'night' ? 'dark_all' : 'rastertiles/voyager'}/${z}/${tx}/${ty}@2x.png`).then(im => ({im, tx, ty})));
+        jobs.push(tile(tileUrl(tp, z, tx, ty)).then(im => ({im, tx, ty})));
       }
       const tiles = await Promise.all(jobs);
       if (!tiles.some(t => t.im)) throw new Error('tiles');
       tiles.forEach(t => { if (t.im) ctx.drawImage(t.im, mapX + mapW / 2 + (t.tx * 256 / n - cx) * s, mapY + mapH / 2 + (t.ty * 256 / n - cy) * s, ts + .6, ts + .6); });
-      ctx.fillStyle = pal.id === 'night' ? 'rgba(27,36,48,.18)' : 'rgba(255,255,255,.12)'; ctx.fillRect(mapX, mapY, mapW, mapH);
+      ctx.fillStyle = pal.id === 'night' ? 'rgba(20,28,40,.55)' : 'rgba(255,255,255,.18)'; ctx.fillRect(mapX, mapY, mapW, mapH);
     } else {
       ctx.fillStyle = pal.area; ctx.globalAlpha = .55; ctx.fillRect(mapX, mapY, mapW, mapH); ctx.globalAlpha = 1;
     }
@@ -1280,7 +1312,7 @@ const Poster = (() => {
       });
     }
     ctx.fillStyle = pal.sub; ctx.globalAlpha = .8; ctx.font = font(400, 18); ctx.textAlign = 'right';
-    ctx.fillText('地圖資料 © OpenStreetMap 貢獻者' + (real ? '　底圖 © CARTO' : ''), W - M, H - 30);
+    ctx.fillText('地圖資料 © OpenStreetMap 貢獻者' + (real && TILES[tileIdx].credit ? '　' + TILES[tileIdx].credit : ''), W - M, H - 30);
     ctx.globalAlpha = 1;
     return cv;
   }
